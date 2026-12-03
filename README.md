@@ -19,3 +19,8 @@ predicate behaves like `FlushWithOptions`. Callers must serialize assembler acce
 and predicates must not call back into the assembler.
 
 The public-API contract tests run with `go test -race ./integration/reassembly`.
+
+Out-of-order empty FIN/RST segments retain their terminal boundary. Flushing a
+missing suffix reports its sequence gap even when no payload follows; a late
+segment that fills the hole instead delivers the captured bytes and closes the
+direction without reporting a gap.

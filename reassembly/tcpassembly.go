@@ -809,6 +809,9 @@ func (a *Assembler) checkOverlap(half *halfconnection, queue bool, ac AssemblerC
 		}
 
 		curEnd := cur.seq.Add(len(cur.bytes))
+		if queue && len(bytes) == 0 && a.cacheLP.end && cur.end && start == curEnd {
+			return
+		}
 		// start > cur.end: stop (1)
 		if start.Difference(curEnd) <= 0 {
 			if *debugLog {
@@ -822,6 +825,9 @@ func (a *Assembler) checkOverlap(half *halfconnection, queue bool, ac AssemblerC
 
 		// end > cur.end && start < cur.start: drop (3)
 		if diffEnd <= 0 && diffStart >= 0 {
+			if cur.end && diffEnd == 0 {
+				a.cacheLP.end = true
+			}
 			if *debugLog {
 				log.Printf("case 3\n")
 			}
@@ -884,7 +890,7 @@ func (a *Assembler) checkOverlap(half *halfconnection, queue bool, ac AssemblerC
 	// Split bytes into pages, and insert in queue
 	a.cacheLP.bytes = bytes
 	a.cacheLP.seq = start
-	if len(bytes) > 0 && queue {
+	if queue && (len(bytes) > 0 || a.cacheLP.end) {
 		p, p2, numPages := a.cacheLP.convertToPages(a.pc, 0, ac)
 		half.queuedPackets++
 		half.queuedBytes += len(bytes)
