@@ -823,12 +823,18 @@ func (a *Assembler) checkOverlap(half *halfconnection, queue bool, ac AssemblerC
 
 		diffStart := start.Difference(cur.seq)
 		diffEnd := end.Difference(curEnd)
+		if cur.end && diffEnd <= 0 {
+			terminalBytes := uint32(curEnd - start)
+			if terminalBytes < uint32(len(bytes)) {
+				bytes = bytes[:terminalBytes]
+				end = curEnd
+				diffEnd = 0
+			}
+			a.cacheLP.end = true
+		}
 
 		// end > cur.end && start < cur.start: drop (3)
 		if diffEnd <= 0 && diffStart >= 0 {
-			if cur.end && diffEnd == 0 {
-				a.cacheLP.end = true
-			}
 			if *debugLog {
 				log.Printf("case 3\n")
 			}

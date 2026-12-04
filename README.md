@@ -28,4 +28,5 @@ Terminal markers covered by already queued payload do not replace that payload
 or consume another buffering page. A contained retransmission ending at the
 queued page boundary preserves its FIN/RST boundary. Empty terminal segments at
 that boundary reuse the payload page, regardless of arrival order. Delivery stops
-at the terminal boundary and releases any later queued pages.
+at the terminal boundary and releases any later queued pages. Late segments that
+cross a queued terminal boundary are truncated there without moving the boundary.

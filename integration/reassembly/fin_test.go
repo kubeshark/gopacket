@@ -288,6 +288,89 @@ func TestLiveTerminalStopsQueuedTail(t *testing.T) {
 	}
 }
 
+func TestCrossingTerminalBoundaryPreservesClosure(t *testing.T) {
+	for _, terminal := range []struct {
+		name  string
+		flags layers.TCP
+	}{
+		{"fin", layers.TCP{FIN: true}},
+		{"rst", layers.TCP{RST: true}},
+	} {
+		for _, form := range []string{"empty", "payload"} {
+			for _, overlap := range []struct {
+				name    string
+				offset  uint32
+				payload string
+				missing string
+			}{
+				{"gap_filler", 3, "cdefgh", ""},
+				{"queued_cover", 4, "defgh", "c"},
+				{"same_start", 5, "efgh", "cd"},
+				{"inside_payload", 6, "fgh", "cde"},
+			} {
+				for _, sequence := range []struct {
+					name  string
+					start uint32
+				}{
+					{"ordinary", 100},
+					{"boundary_wrap", ^uint32(0) - 4},
+					{"suffix_wrap", ^uint32(0) - 8},
+				} {
+					for _, layout := range []string{"last_page", "following_pages"} {
+						t.Run(terminal.name+"/"+form+"/"+overlap.name+"/"+sequence.name+"/"+layout, func(t *testing.T) {
+							factory := &flushTestFactory{streams: make(map[layers.TCPPort]*flushTestStream)}
+							a := reassembly.NewAssembler(reassembly.NewStreamPool(factory))
+							defer a.FlushAll()
+							a.MaxBufferedPagesPerConnection = 2
+							if layout == "following_pages" {
+								a.MaxBufferedPagesPerConnection = 4
+							}
+							now := time.Unix(1000, 0)
+							start := sequence.start
+							for _, reverse := range []bool{false, true} {
+								assembleFlushTestPacket(t, a, 1234, reverse, start, layers.TCP{SYN: true}, "ab", now)
+								if form == "empty" {
+									assembleFlushTestPacket(t, a, 1234, reverse, start+7, terminal.flags, "", now)
+								} else {
+									assembleFlushTestPacket(t, a, 1234, reverse, start+5, terminal.flags, "ef", now)
+								}
+								if layout == "following_pages" {
+									assembleFlushTestPacket(t, a, 1234, reverse, start+7, layers.TCP{}, "ghij", now)
+									assembleFlushTestPacket(t, a, 1234, reverse, start+11, layers.TCP{}, "kl", now)
+								}
+								assembleFlushTestPacket(t, a, 1234, reverse, start+overlap.offset, layers.TCP{}, overlap.payload, now)
+							}
+							stream := factory.streams[1234]
+							if overlap.missing != "" {
+								wantFlushTestDeliveries(t, stream, [2][]flushTestDelivery{{{"ab", 0}}, {{"ab", 0}}})
+								if stream.completed != 0 {
+									t.Fatal("stream closed before the missing prefix arrived")
+								}
+								for _, reverse := range []bool{false, true} {
+									assembleFlushTestPacket(t, a, 1234, reverse, start+3, layers.TCP{}, overlap.missing, now)
+								}
+							}
+							want := [2][]flushTestDelivery{
+								{{"ab", 0}, {"cdef", 0}},
+								{{"ab", 0}, {"cdef", 0}},
+							}
+							wantFlushTestDeliveries(t, stream, want)
+							if stream.completed != 1 {
+								t.Fatalf("completion count = %d, want 1", stream.completed)
+							}
+							if flushed, closed := a.FlushWithOptions(reassembly.FlushOptions{T: now.Add(time.Second)}); flushed != 0 || closed != 0 {
+								t.Fatalf("repeated flush counts = (%d, %d), want (0, 0)", flushed, closed)
+							}
+							wantFlushTestDeliveries(t, stream, want)
+							wantFlushTestReusablePageBudget(t, a, factory, now)
+						})
+					}
+				}
+			}
+		}
+	}
+}
+
 func wantFlushTestReusablePageBudget(t *testing.T, a *reassembly.Assembler, factory *flushTestFactory, now time.Time) {
 	t.Helper()
 	a.MaxBufferedPagesTotal = 2
