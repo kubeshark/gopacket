@@ -66,9 +66,9 @@ type Sequence int64
 // wrapping the uint32 space.
 func (s Sequence) Difference(t Sequence) int {
 	if s > uint32Max-uint32Max/4 && t < uint32Max/4 {
-		t += uint32Max
+		t += uint32Max + 1
 	} else if t > uint32Max-uint32Max/4 && s < uint32Max/4 {
-		s += uint32Max
+		s += uint32Max + 1
 	}
 	return int(t - s)
 }
@@ -809,6 +809,10 @@ func (a *Assembler) checkOverlap(half *halfconnection, queue bool, ac AssemblerC
 		}
 
 		curEnd := cur.seq.Add(len(cur.bytes))
+		if queue && len(bytes) == 0 && a.cacheLP.end && start == curEnd {
+			cur.end = true
+			return
+		}
 		// start > cur.end: stop (1)
 		if start.Difference(curEnd) <= 0 {
 			if *debugLog {
@@ -819,6 +823,15 @@ func (a *Assembler) checkOverlap(half *halfconnection, queue bool, ac AssemblerC
 
 		diffStart := start.Difference(cur.seq)
 		diffEnd := end.Difference(curEnd)
+		if cur.end && diffEnd <= 0 {
+			terminalBytes := uint32(curEnd - start)
+			if terminalBytes < uint32(len(bytes)) {
+				bytes = bytes[:terminalBytes]
+				end = curEnd
+				diffEnd = 0
+			}
+			a.cacheLP.end = true
+		}
 
 		// end > cur.end && start < cur.start: drop (3)
 		if diffEnd <= 0 && diffStart >= 0 {
@@ -871,7 +884,11 @@ func (a *Assembler) checkOverlap(half *halfconnection, queue bool, ac AssemblerC
 				log.Printf("case 6\n")
 			}
 			copy(cur.bytes[-diffStart:-diffStart+len(bytes)], bytes)
-			bytes = bytes[:0]
+			if a.cacheLP.end && diffEnd == 0 {
+				cur.end = true
+			}
+			a.cacheLP.bytes = bytes[:0]
+			return
 		} else {
 			if *debugLog {
 				log.Printf("no overlap\n")
@@ -884,7 +901,7 @@ func (a *Assembler) checkOverlap(half *halfconnection, queue bool, ac AssemblerC
 	// Split bytes into pages, and insert in queue
 	a.cacheLP.bytes = bytes
 	a.cacheLP.seq = start
-	if len(bytes) > 0 && queue {
+	if queue && (len(bytes) > 0 || a.cacheLP.end) {
 		p, p2, numPages := a.cacheLP.convertToPages(a.pc, 0, ac)
 		half.queuedPackets++
 		half.queuedBytes += len(bytes)
@@ -1178,6 +1195,9 @@ func (a *Assembler) addPending(half *halfconnection, firstSeq Sequence) int {
 
 // addContiguous adds contiguous byte-sets to a connection.
 func (a *Assembler) addContiguous(half *halfconnection, lastSeq Sequence) Sequence {
+	if a.ret[len(a.ret)-1].isEnd() {
+		return lastSeq
+	}
 	page := half.first
 	if page == nil {
 		if *debugLog {
@@ -1200,6 +1220,9 @@ func (a *Assembler) addContiguous(half *halfconnection, lastSeq Sequence) Sequen
 		}
 		if page.next != nil {
 			page.next.prev = nil
+		}
+		if page.end {
+			break
 		}
 		page = page.next
 	}
@@ -1232,11 +1255,13 @@ func (a *Assembler) closeHalfConnection(conn *connection, half *halfconnection) 
 		log.Printf("%v closing", conn)
 	}
 	half.closed = true
-	for p := half.first; p != nil; p = p.next {
-		// FIXME: it should be already empty
+	for p := half.first; p != nil; {
+		next := p.next
 		a.pc.replace(p)
 		half.pages--
+		p = next
 	}
+	half.first, half.last = nil, nil
 	if conn.s2c.closed && conn.c2s.closed {
 		if half.stream.ReassemblyComplete(nil) { //FIXME: which context to pass ?
 			a.connPool.remove(conn)

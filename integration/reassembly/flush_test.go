@@ -66,10 +66,11 @@ func (c flushTestContext) GetCaptureInfo() gopacket.CaptureInfo {
 	return gopacket.CaptureInfo{Timestamp: c.timestamp}
 }
 
-func assembleFlushTestPacket(t *testing.T, a *reassembly.Assembler, port layers.TCPPort, reverse bool, seq uint32, syn, fin bool, payload string, timestamp time.Time) {
+func assembleFlushTestPacket(t *testing.T, a *reassembly.Assembler, port layers.TCPPort, reverse bool, seq uint32, flags layers.TCP, payload string, timestamp time.Time) {
 	t.Helper()
 	ip := &layers.IPv4{Version: 4, TTL: 64, Protocol: layers.IPProtocolTCP, SrcIP: net.IP{1, 2, 3, 4}, DstIP: net.IP{5, 6, 7, 8}}
-	tcp := &layers.TCP{SrcPort: port, DstPort: 80, Seq: seq, SYN: syn, FIN: fin}
+	tcp := &flags
+	tcp.SrcPort, tcp.DstPort, tcp.Seq = port, 80, seq
 	if reverse {
 		ip.SrcIP, ip.DstIP = ip.DstIP, ip.SrcIP
 		tcp.SrcPort, tcp.DstPort = tcp.DstPort, tcp.SrcPort
@@ -96,10 +97,10 @@ func queueFlushTestGap(t *testing.T, a *reassembly.Assembler, port layers.TCPPor
 		{false, "abc", "ghi", "jkl"},
 		{true, "ABC", "GHI", "JKL"},
 	} {
-		assembleFlushTestPacket(t, a, port, dir.reverse, 100, true, false, dir.prefix, timestamp)
-		assembleFlushTestPacket(t, a, port, dir.reverse, 107, false, false, dir.tail, timestamp.Add(100*time.Millisecond))
+		assembleFlushTestPacket(t, a, port, dir.reverse, 100, layers.TCP{SYN: true}, dir.prefix, timestamp)
+		assembleFlushTestPacket(t, a, port, dir.reverse, 107, layers.TCP{}, dir.tail, timestamp.Add(100*time.Millisecond))
 		// Contiguous bytes must accompany the older page, even when newer than T.
-		assembleFlushTestPacket(t, a, port, dir.reverse, 110, false, false, dir.next, timestamp.Add(200*time.Millisecond))
+		assembleFlushTestPacket(t, a, port, dir.reverse, 110, layers.TCP{}, dir.next, timestamp.Add(200*time.Millisecond))
 	}
 }
 
@@ -152,8 +153,8 @@ func TestFlushWithOptionsIfPreservesExcludedReordering(t *testing.T) {
 				t.Fatalf("completion counts: selected=%d excluded=%d", selected.completed, excluded.completed)
 			}
 
-			assembleFlushTestPacket(t, a, 1235, false, 104, false, false, "def", now.Add(2*time.Second))
-			assembleFlushTestPacket(t, a, 1235, true, 104, false, false, "DEF", now.Add(2*time.Second))
+			assembleFlushTestPacket(t, a, 1235, false, 104, layers.TCP{}, "def", now.Add(2*time.Second))
+			assembleFlushTestPacket(t, a, 1235, true, 104, layers.TCP{}, "DEF", now.Add(2*time.Second))
 			wantFlushTestDeliveries(t, excluded, [2][]flushTestDelivery{
 				{{"abc", 0}, {"defghijkl", 0}},
 				{{"ABC", 0}, {"DEFGHIJKL", 0}},
@@ -200,7 +201,7 @@ func TestFlushWithOptionsCompatibility(t *testing.T) {
 			if stream.completed != 0 {
 				t.Fatal("active stream closed during gap flush")
 			}
-			assembleFlushTestPacket(t, a, 1234, false, 113, false, false, "mno", now.Add(time.Second))
+			assembleFlushTestPacket(t, a, 1234, false, 113, layers.TCP{}, "mno", now.Add(time.Second))
 			wantFlushTestDeliveries(t, stream, [2][]flushTestDelivery{
 				{{"abc", 0}, {"ghijkl", 3}, {"mno", 0}},
 				{{"ABC", 0}, {"GHIJKL", 3}},
@@ -212,7 +213,7 @@ func TestFlushWithOptionsCompatibility(t *testing.T) {
 			if stream.completed != 1 {
 				t.Fatalf("stale stream completion count = %d, want 1", stream.completed)
 			}
-			assembleFlushTestPacket(t, a, 1234, false, 300, true, false, "new", cutoff)
+			assembleFlushTestPacket(t, a, 1234, false, 300, layers.TCP{SYN: true}, "new", cutoff)
 			if factory.created != 2 || factory.streams[1234] == stream {
 				t.Fatal("stale stream not removed")
 			}
@@ -224,12 +225,12 @@ func TestFlushWithOptionsIfPreservesExcludedClosedStream(t *testing.T) {
 	factory := &flushTestFactory{streams: make(map[layers.TCPPort]*flushTestStream)}
 	a := reassembly.NewAssembler(reassembly.NewStreamPool(factory))
 	now := time.Unix(1000, 0)
-	assembleFlushTestPacket(t, a, 1234, false, 100, true, false, "abc", now)
+	assembleFlushTestPacket(t, a, 1234, false, 100, layers.TCP{SYN: true}, "abc", now)
 	stream := factory.streams[1234]
 	stream.keepClosed = true
-	assembleFlushTestPacket(t, a, 1234, true, 100, true, false, "ABC", now)
-	assembleFlushTestPacket(t, a, 1234, false, 104, false, true, "", now)
-	assembleFlushTestPacket(t, a, 1234, true, 104, false, true, "", now)
+	assembleFlushTestPacket(t, a, 1234, true, 100, layers.TCP{SYN: true}, "ABC", now)
+	assembleFlushTestPacket(t, a, 1234, false, 104, layers.TCP{FIN: true}, "", now)
+	assembleFlushTestPacket(t, a, 1234, true, 104, layers.TCP{FIN: true}, "", now)
 	if stream.completed != 1 {
 		t.Fatalf("completion count = %d, want 1", stream.completed)
 	}
@@ -239,14 +240,14 @@ func TestFlushWithOptionsIfPreservesExcludedClosedStream(t *testing.T) {
 		t.Fatalf("excluded closed stream counts = (%d, %d), want (0, 0)", flushed, closed)
 	}
 	accepted := stream.accepted
-	assembleFlushTestPacket(t, a, 1234, false, 105, false, false, "late", now)
+	assembleFlushTestPacket(t, a, 1234, false, 105, layers.TCP{}, "late", now)
 	if factory.created != 1 || stream.accepted != accepted+1 || stream.completed != 1 {
 		t.Fatal("excluded closed stream no longer receives late packets")
 	}
 	if flushed, closed := a.FlushWithOptionsIf(opt, nil); flushed != 0 || closed != 0 {
 		t.Fatalf("already closed stream counts = (%d, %d), want (0, 0)", flushed, closed)
 	}
-	assembleFlushTestPacket(t, a, 1234, false, 300, true, false, "new", cutoff)
+	assembleFlushTestPacket(t, a, 1234, false, 300, layers.TCP{SYN: true}, "new", cutoff)
 	if factory.created != 2 || factory.streams[1234] == stream {
 		t.Fatal("included stale closed stream not removed")
 	}

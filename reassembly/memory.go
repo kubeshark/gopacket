@@ -47,6 +47,7 @@ func (c *pageCache) next(ts time.Time) (p *page) {
 	p = c.pagePool.Get().(*page)
 	p.seen = ts
 	p.bytes = p.buf[:0]
+	p.start, p.end = false, false
 	c.used++
 	if *memLog {
 		log.Printf("allocator returns %s\n", p)
