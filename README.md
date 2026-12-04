@@ -29,4 +29,5 @@ or consume another buffering page. A contained retransmission ending at the
 queued page boundary preserves its FIN/RST boundary. Empty terminal segments at
 that boundary reuse the payload page, regardless of arrival order. Delivery stops
 at the terminal boundary and releases any later queued pages. Late segments that
-cross a queued terminal boundary are truncated there without moving the boundary.
+cross a queued terminal boundary are truncated there without moving the boundary,
+including when the terminal-bearing payload page spans sequence-number rollover.

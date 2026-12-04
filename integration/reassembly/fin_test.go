@@ -314,6 +314,8 @@ func TestCrossingTerminalBoundaryPreservesClosure(t *testing.T) {
 				}{
 					{"ordinary", 100},
 					{"boundary_wrap", ^uint32(0) - 4},
+					{"page_wrap", ^uint32(0) - 5},
+					{"terminal_at_zero", ^uint32(0) - 6},
 					{"suffix_wrap", ^uint32(0) - 8},
 				} {
 					for _, layout := range []string{"last_page", "following_pages"} {
@@ -367,6 +369,59 @@ func TestCrossingTerminalBoundaryPreservesClosure(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+func TestTerminalPageSpanningSequenceWrap(t *testing.T) {
+	for _, terminal := range []struct {
+		name  string
+		flags layers.TCP
+	}{
+		{"fin", layers.TCP{FIN: true}},
+		{"rst", layers.TCP{RST: true}},
+	} {
+		for _, delivery := range []string{"late_segment", "flush_gap"} {
+			t.Run(terminal.name+"/"+delivery, func(t *testing.T) {
+				factory := &flushTestFactory{streams: make(map[layers.TCPPort]*flushTestStream)}
+				a := reassembly.NewAssembler(reassembly.NewStreamPool(factory))
+				defer a.FlushAll()
+				a.MaxBufferedPagesPerConnection = 2
+				now := time.Unix(1000, 0)
+				start := uint32(0xFFFFFFF9)
+				for _, reverse := range []bool{false, true} {
+					assembleFlushTestPacket(t, a, 1234, reverse, start, layers.TCP{SYN: true}, "ab", now)
+					assembleFlushTestPacket(t, a, 1234, reverse, start+5, terminal.flags, "efgh", now)
+					assembleFlushTestPacket(t, a, 1234, reverse, start+7, layers.TCP{}, "GHIJ", now)
+				}
+				stream := factory.streams[1234]
+				wantFlushTestDeliveries(t, stream, [2][]flushTestDelivery{{{"ab", 0}}, {{"ab", 0}}})
+				tail := flushTestDelivery{"cdefGH", 0}
+				if delivery == "late_segment" {
+					for _, reverse := range []bool{false, true} {
+						assembleFlushTestPacket(t, a, 1234, reverse, start+3, layers.TCP{}, "cd", now)
+					}
+				} else {
+					flushed, closed := a.FlushWithOptions(reassembly.FlushOptions{T: now.Add(time.Second)})
+					if flushed != 2 || closed != 2 {
+						t.Fatalf("flush counts = (%d, %d), want (2, 2)", flushed, closed)
+					}
+					tail = flushTestDelivery{"efGH", 2}
+				}
+				want := [2][]flushTestDelivery{
+					{{"ab", 0}, tail},
+					{{"ab", 0}, tail},
+				}
+				wantFlushTestDeliveries(t, stream, want)
+				if stream.completed != 1 {
+					t.Fatalf("completion count = %d, want 1", stream.completed)
+				}
+				if flushed, closed := a.FlushWithOptions(reassembly.FlushOptions{T: now.Add(time.Second)}); flushed != 0 || closed != 0 {
+					t.Fatalf("repeated flush counts = (%d, %d), want (0, 0)", flushed, closed)
+				}
+				wantFlushTestDeliveries(t, stream, want)
+				wantFlushTestReusablePageBudget(t, a, factory, now)
+			})
 		}
 	}
 }
