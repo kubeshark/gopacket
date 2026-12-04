@@ -60,14 +60,7 @@ func TestEmptyFINPreservesGapAndReordering(t *testing.T) {
 				want[0] = append(want[0], flushTestDelivery{"", 2})
 				want[1] = append(want[1], flushTestDelivery{"", 2})
 			}
-			wantFlushTestDeliveries(t, stream, want)
-			if stream.completed != 1 {
-				t.Fatalf("completion count = %d, want 1", stream.completed)
-			}
-			if flushed, closed := a.FlushWithOptions(opt); flushed != 0 || closed != 0 {
-				t.Fatalf("repeated flush counts = (%d, %d), want (0, 0)", flushed, closed)
-			}
-			wantFlushTestDeliveries(t, stream, want)
+			wantFlushTestTerminalDelivery(t, a, stream, want, now)
 		})
 	}
 }
@@ -198,14 +191,7 @@ func TestContainedTerminalPayloadPreservesBoundary(t *testing.T) {
 						{{"ab", 0}, tail},
 						{{"ab", 0}, tail},
 					}
-					wantFlushTestDeliveries(t, stream, want)
-					if stream.completed != 1 {
-						t.Fatalf("completion count = %d, want 1", stream.completed)
-					}
-					if flushed, closed := a.FlushWithOptions(reassembly.FlushOptions{T: now.Add(time.Second)}); flushed != 0 || closed != 0 {
-						t.Fatalf("repeated flush counts = (%d, %d), want (0, 0)", flushed, closed)
-					}
-					wantFlushTestDeliveries(t, stream, want)
+					wantFlushTestTerminalDelivery(t, a, stream, want, now)
 					wantFlushTestReusablePageBudget(t, a, factory, now)
 				})
 			}
@@ -356,14 +342,7 @@ func TestCrossingTerminalBoundaryPreservesClosure(t *testing.T) {
 								{{"ab", 0}, {"cdef", 0}},
 								{{"ab", 0}, {"cdef", 0}},
 							}
-							wantFlushTestDeliveries(t, stream, want)
-							if stream.completed != 1 {
-								t.Fatalf("completion count = %d, want 1", stream.completed)
-							}
-							if flushed, closed := a.FlushWithOptions(reassembly.FlushOptions{T: now.Add(time.Second)}); flushed != 0 || closed != 0 {
-								t.Fatalf("repeated flush counts = (%d, %d), want (0, 0)", flushed, closed)
-							}
-							wantFlushTestDeliveries(t, stream, want)
+							wantFlushTestTerminalDelivery(t, a, stream, want, now)
 							wantFlushTestReusablePageBudget(t, a, factory, now)
 						})
 					}
@@ -412,18 +391,23 @@ func TestTerminalPageSpanningSequenceWrap(t *testing.T) {
 					{{"ab", 0}, tail},
 					{{"ab", 0}, tail},
 				}
-				wantFlushTestDeliveries(t, stream, want)
-				if stream.completed != 1 {
-					t.Fatalf("completion count = %d, want 1", stream.completed)
-				}
-				if flushed, closed := a.FlushWithOptions(reassembly.FlushOptions{T: now.Add(time.Second)}); flushed != 0 || closed != 0 {
-					t.Fatalf("repeated flush counts = (%d, %d), want (0, 0)", flushed, closed)
-				}
-				wantFlushTestDeliveries(t, stream, want)
+				wantFlushTestTerminalDelivery(t, a, stream, want, now)
 				wantFlushTestReusablePageBudget(t, a, factory, now)
 			})
 		}
 	}
+}
+
+func wantFlushTestTerminalDelivery(t *testing.T, a *reassembly.Assembler, stream *flushTestStream, want [2][]flushTestDelivery, now time.Time) {
+	t.Helper()
+	wantFlushTestDeliveries(t, stream, want)
+	if stream.completed != 1 {
+		t.Fatalf("completion count = %d, want 1", stream.completed)
+	}
+	if flushed, closed := a.FlushWithOptions(reassembly.FlushOptions{T: now.Add(time.Second)}); flushed != 0 || closed != 0 {
+		t.Fatalf("repeated flush counts = (%d, %d), want (0, 0)", flushed, closed)
+	}
+	wantFlushTestDeliveries(t, stream, want)
 }
 
 func wantFlushTestReusablePageBudget(t *testing.T, a *reassembly.Assembler, factory *flushTestFactory, now time.Time) {

@@ -31,3 +31,11 @@ that boundary reuse the payload page, regardless of arrival order. Delivery stop
 at the terminal boundary and releases any later queued pages. Late segments that
 cross a queued terminal boundary are truncated there without moving the boundary,
 including when the terminal-bearing payload page spans sequence-number rollover.
+Reused buffering pages clear their terminal state before carrying another segment,
+including intermediate pages of a multi-page payload.
+
+The deterministic pooled-page regressions run separately from the legacy tests:
+
+```sh
+go test -race reassembly/memory.go reassembly/tcpassembly.go reassembly/tcpcheck.go reassembly/page_reuse_test.go
+```
