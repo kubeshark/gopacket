@@ -152,22 +152,33 @@ func TestCoveredTerminalPreservesQueuedPayloadAndPageBudget(t *testing.T) {
 
 func TestContainedTerminalPayloadPreservesBoundary(t *testing.T) {
 	for _, terminal := range []struct {
-		name  string
-		flags layers.TCP
+		name           string
+		flags          layers.TCP
+		queuedTerminal bool
 	}{
-		{"fin", layers.TCP{FIN: true}},
-		{"rst", layers.TCP{RST: true}},
+		{"fin_payload", layers.TCP{FIN: true}, false},
+		{"rst_payload", layers.TCP{RST: true}, false},
+		{"fin_queued", layers.TCP{FIN: true}, true},
+		{"rst_queued", layers.TCP{RST: true}, true},
 	} {
 		t.Run(terminal.name, func(t *testing.T) {
 			factory := &flushTestFactory{streams: make(map[layers.TCPPort]*flushTestStream)}
 			a := reassembly.NewAssembler(reassembly.NewStreamPool(factory))
 			defer a.FlushAll()
 			a.MaxBufferedPagesPerConnection = 2
+			if terminal.queuedTerminal {
+				a.MaxBufferedPagesPerConnection++
+			}
 			now := time.Unix(1000, 0)
 			for _, reverse := range []bool{false, true} {
 				assembleFlushTestPacket(t, a, 1234, reverse, 100, layers.TCP{SYN: true}, "ab", now)
 				assembleFlushTestPacket(t, a, 1234, reverse, 105, layers.TCP{}, "efghijklmn", now)
-				assembleFlushTestPacket(t, a, 1234, reverse, 112, terminal.flags, "LMN", now)
+				flags := terminal.flags
+				if terminal.queuedTerminal {
+					assembleFlushTestPacket(t, a, 1234, reverse, 115, flags, "", now)
+					flags = layers.TCP{}
+				}
+				assembleFlushTestPacket(t, a, 1234, reverse, 112, flags, "LMN", now)
 				assembleFlushTestPacket(t, a, 1234, reverse, 103, layers.TCP{}, "cd", now)
 			}
 			stream := factory.streams[1234]
