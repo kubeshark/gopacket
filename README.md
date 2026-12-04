@@ -24,3 +24,6 @@ Out-of-order empty FIN/RST segments retain their terminal boundary. Flushing a
 missing suffix reports its sequence gap even when no payload follows; a late
 segment that fills the hole instead delivers the captured bytes and closes the
 direction without reporting a gap.
+Terminal markers covered by already queued payload do not replace that payload
+or consume another buffering page. A contained retransmission ending at the
+queued page boundary preserves its FIN/RST boundary.

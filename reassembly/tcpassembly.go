@@ -877,7 +877,11 @@ func (a *Assembler) checkOverlap(half *halfconnection, queue bool, ac AssemblerC
 				log.Printf("case 6\n")
 			}
 			copy(cur.bytes[-diffStart:-diffStart+len(bytes)], bytes)
-			bytes = bytes[:0]
+			if a.cacheLP.end && diffEnd == 0 {
+				cur.end = true
+			}
+			a.cacheLP.bytes = bytes[:0]
+			return
 		} else {
 			if *debugLog {
 				log.Printf("no overlap\n")

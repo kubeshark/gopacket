@@ -25,14 +25,14 @@ func TestEmptyFINPreservesGapAndReordering(t *testing.T) {
 			a.MaxBufferedPagesPerConnection = 2
 			now := time.Unix(1000, 0)
 			for _, reverse := range []bool{false, true} {
-				assembleFlushTestPacket(t, a, 1234, reverse, 100, true, false, "ab", now)
+				assembleFlushTestPacket(t, a, 1234, reverse, 100, layers.TCP{SYN: true}, "ab", now)
 				factory.streams[1234].keepClosed = true
-				assembleFlushTestPacket(t, a, 1234, reverse, 105, false, true, "", now)
+				assembleFlushTestPacket(t, a, 1234, reverse, 105, layers.TCP{FIN: true}, "", now)
 				if tc.duplicate {
-					assembleFlushTestPacket(t, a, 1234, reverse, 105, false, true, "", now)
+					assembleFlushTestPacket(t, a, 1234, reverse, 105, layers.TCP{FIN: true}, "", now)
 				}
 				if tc.fill {
-					assembleFlushTestPacket(t, a, 1234, reverse, 103, false, false, "cd", now)
+					assembleFlushTestPacket(t, a, 1234, reverse, 103, layers.TCP{}, "cd", now)
 				}
 			}
 			stream := factory.streams[1234]
@@ -68,6 +68,116 @@ func TestEmptyFINPreservesGapAndReordering(t *testing.T) {
 				t.Fatalf("repeated flush counts = (%d, %d), want (0, 0)", flushed, closed)
 			}
 			wantFlushTestDeliveries(t, stream, want)
+		})
+	}
+}
+
+func TestCoveredTerminalPreservesQueuedPayloadAndPageBudget(t *testing.T) {
+	for _, terminal := range []struct {
+		name  string
+		flags layers.TCP
+	}{
+		{"fin", layers.TCP{FIN: true}},
+		{"rst", layers.TCP{RST: true}},
+	} {
+		for _, layout := range []struct {
+			name          string
+			before, after bool
+		}{
+			{"only_page", false, false},
+			{"first_page", false, true},
+			{"middle_page", true, true},
+			{"last_page", true, false},
+		} {
+			for _, overlap := range []struct {
+				name    string
+				seq     uint32
+				payload string
+				want    string
+			}{
+				{"empty_start", 105, "", "efghijklmn"},
+				{"empty_middle", 109, "", "efghijklmn"},
+				{"empty_last", 114, "", "efghijklmn"},
+				{"contained_payload", 109, "IJK", "efghIJKlmn"},
+			} {
+				t.Run(terminal.name+"/"+layout.name+"/"+overlap.name, func(t *testing.T) {
+					factory := &flushTestFactory{streams: make(map[layers.TCPPort]*flushTestStream)}
+					a := reassembly.NewAssembler(reassembly.NewStreamPool(factory))
+					defer a.FlushAll()
+					a.MaxBufferedPagesPerConnection = 4
+					now := time.Unix(1000, 0)
+					var want [2][]flushTestDelivery
+					for direction, reverse := range []bool{false, true} {
+						assembleFlushTestPacket(t, a, 1234, reverse, 100, layers.TCP{SYN: true}, "ab", now)
+						want[direction] = append(want[direction], flushTestDelivery{"ab", 0})
+						missing := "cd"
+						if layout.before {
+							assembleFlushTestPacket(t, a, 1234, reverse, 104, layers.TCP{}, "d", now)
+							missing = "c"
+						}
+						assembleFlushTestPacket(t, a, 1234, reverse, 105, layers.TCP{}, "efghijklmn", now)
+						tail := overlap.want
+						if layout.after {
+							assembleFlushTestPacket(t, a, 1234, reverse, 115, layers.TCP{}, "op", now)
+							tail += "op"
+						}
+						for duplicate := 0; duplicate < 3; duplicate++ {
+							assembleFlushTestPacket(t, a, 1234, reverse, overlap.seq, terminal.flags, overlap.payload, now)
+						}
+						stream := factory.streams[1234]
+						wantFlushTestDeliveries(t, stream, want)
+						assembleFlushTestPacket(t, a, 1234, reverse, 103, layers.TCP{}, missing, now)
+						want[direction] = append(want[direction], flushTestDelivery{"cd" + tail, 0})
+						wantFlushTestDeliveries(t, stream, want)
+						assembleFlushTestPacket(t, a, 1234, reverse, 105+uint32(len(tail)), layers.TCP{FIN: true}, "", now)
+						want[direction] = append(want[direction], flushTestDelivery{"", 0})
+						wantFlushTestDeliveries(t, stream, want)
+					}
+					if got := factory.streams[1234].completed; got != 1 {
+						t.Fatalf("completion count = %d, want 1", got)
+					}
+
+					a.MaxBufferedPagesTotal = 2
+					assembleFlushTestPacket(t, a, 1235, false, 100, layers.TCP{SYN: true}, "ab", now)
+					assembleFlushTestPacket(t, a, 1235, false, 105, layers.TCP{}, "ef", now)
+					probe := factory.streams[1235]
+					wantFlushTestDeliveries(t, probe, [2][]flushTestDelivery{{{"ab", 0}}, nil})
+					assembleFlushTestPacket(t, a, 1235, false, 103, layers.TCP{}, "cd", now)
+					wantFlushTestDeliveries(t, probe, [2][]flushTestDelivery{{{"ab", 0}, {"cdef", 0}}, nil})
+				})
+			}
+		}
+	}
+}
+
+func TestContainedTerminalPayloadPreservesBoundary(t *testing.T) {
+	for _, terminal := range []struct {
+		name  string
+		flags layers.TCP
+	}{
+		{"fin", layers.TCP{FIN: true}},
+		{"rst", layers.TCP{RST: true}},
+	} {
+		t.Run(terminal.name, func(t *testing.T) {
+			factory := &flushTestFactory{streams: make(map[layers.TCPPort]*flushTestStream)}
+			a := reassembly.NewAssembler(reassembly.NewStreamPool(factory))
+			defer a.FlushAll()
+			a.MaxBufferedPagesPerConnection = 2
+			now := time.Unix(1000, 0)
+			for _, reverse := range []bool{false, true} {
+				assembleFlushTestPacket(t, a, 1234, reverse, 100, layers.TCP{SYN: true}, "ab", now)
+				assembleFlushTestPacket(t, a, 1234, reverse, 105, layers.TCP{}, "efghijklmn", now)
+				assembleFlushTestPacket(t, a, 1234, reverse, 112, terminal.flags, "LMN", now)
+				assembleFlushTestPacket(t, a, 1234, reverse, 103, layers.TCP{}, "cd", now)
+			}
+			stream := factory.streams[1234]
+			wantFlushTestDeliveries(t, stream, [2][]flushTestDelivery{
+				{{"ab", 0}, {"cdefghijkLMN", 0}},
+				{{"ab", 0}, {"cdefghijkLMN", 0}},
+			})
+			if stream.completed != 1 {
+				t.Fatalf("completion count = %d, want 1", stream.completed)
+			}
 		})
 	}
 }
