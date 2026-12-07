@@ -88,6 +88,8 @@ type CaptureInfo struct {
 	VlanID uint16
 	// Added for Kubeshark, Dot1Q layer existence
 	Dot1Q bool
+	// Added for Kubeshark, Timestamp was assigned in user space rather than at capture.
+	TimestampEstimated bool
 	// To control packet release in zer-copy operations
 	Done  chan struct{}
 }

@@ -36,7 +36,7 @@ type Reader struct {
 	versionMajor   uint16
 	versionMinor   uint16
 	// timezone
-	// sigfigs
+	sigfigs  uint32
 	snaplen  uint32
 	linkType layers.LinkType
 	// reusable buffer
@@ -112,7 +112,8 @@ func (r *Reader) readHeader() error {
 	if r.versionMinor = r.byteOrder.Uint16(buf[6:8]); r.versionMinor != versionMinor {
 		return fmt.Errorf("Unknown minor version %d", r.versionMinor)
 	}
-	// ignore timezone 8:12 and sigfigs 12:16
+	// ignore timezone 8:12
+	r.sigfigs = r.byteOrder.Uint32(buf[12:16])
 	r.snaplen = r.byteOrder.Uint32(buf[16:20])
 	r.linkType = layers.LinkType(r.byteOrder.Uint32(buf[20:24]))
 	return nil
@@ -184,6 +185,12 @@ func (r *Reader) LinkType() layers.LinkType {
 // Snaplen returns the snapshot length of the capture file.
 func (r *Reader) Snaplen() uint32 {
 	return r.snaplen
+}
+
+// Sigfigs returns the sigfigs field of the file header. SigfigsCaptureClock marks a file whose
+// packet timestamps were all taken at capture.
+func (r *Reader) Sigfigs() uint32 {
+	return r.sigfigs
 }
 
 // SetSnaplen sets the snapshot length of the capture file.

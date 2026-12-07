@@ -75,9 +75,19 @@ func NewWriter(w io.Writer) *Writer {
 	return &Writer{w: w, tsScaler: nanosPerMicro}
 }
 
+// SigfigsCaptureClock in the sigfigs header field marks a file whose packet timestamps were all
+// taken at capture.
+const SigfigsCaptureClock uint32 = 0x4B534331
+
 // WriteFileHeader writes a file header out to the writer.
 // This must be called exactly once per output.
 func (w *Writer) WriteFileHeader(snaplen uint32, linktype layers.LinkType) error {
+	return w.WriteFileHeaderSigfigs(snaplen, linktype, 0)
+}
+
+// WriteFileHeaderSigfigs writes a file header with the given sigfigs field.
+// This must be called exactly once per output.
+func (w *Writer) WriteFileHeaderSigfigs(snaplen uint32, linktype layers.LinkType, sigfigs uint32) error {
 	var buf [24]byte
 	if w.tsScaler == nanosPerMicro {
 		binary.LittleEndian.PutUint32(buf[0:4], magicMicroseconds)
@@ -87,8 +97,7 @@ func (w *Writer) WriteFileHeader(snaplen uint32, linktype layers.LinkType) error
 	binary.LittleEndian.PutUint16(buf[4:6], versionMajor)
 	binary.LittleEndian.PutUint16(buf[6:8], versionMinor)
 	// bytes 8:12 stay 0 (timezone = UTC)
-	// bytes 12:16 stay 0 (sigfigs is always set to zero, according to
-	//   http://wiki.wireshark.org/Development/LibpcapFileFormat
+	binary.LittleEndian.PutUint32(buf[12:16], sigfigs)
 	binary.LittleEndian.PutUint32(buf[16:20], snaplen)
 	binary.LittleEndian.PutUint32(buf[20:24], uint32(linktype))
 	_, err := w.w.Write(buf[:])
