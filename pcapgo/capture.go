@@ -115,6 +115,7 @@ func (h *EthernetHandle) readOne() (ci gopacket.CaptureInfo, vlan int, haveVlan 
 	if ci.Timestamp.IsZero() {
 		// we got no timestamp info -> emulate it
 		ci.Timestamp = time.Now()
+		ci.TimestampEstimated = true
 	}
 
 	return ci, vlan, haveVlan, nil

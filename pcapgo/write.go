@@ -8,6 +8,7 @@ package pcapgo
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -25,6 +26,7 @@ import (
 type Writer struct {
 	w        io.Writer
 	tsScaler int
+	sigfigs  uint32
 	// Moving this into the struct seems to save an allocation for each call to writePacketHeader
 	buf [16]byte
 }
@@ -75,9 +77,17 @@ func NewWriter(w io.Writer) *Writer {
 	return &Writer{w: w, tsScaler: nanosPerMicro}
 }
 
+// SigfigsCaptureClock marks a pcap whose packet timestamps were all taken at capture; WritePacket rejects zero or TimestampEstimated packets when set.
+const SigfigsCaptureClock uint32 = 0x4B534331
+
 // WriteFileHeader writes a file header out to the writer.
 // This must be called exactly once per output.
 func (w *Writer) WriteFileHeader(snaplen uint32, linktype layers.LinkType) error {
+	return w.WriteFileHeaderSigfigs(snaplen, linktype, 0)
+}
+
+// WriteFileHeaderSigfigs writes a file header once per output with the given sigfigs; SigfigsCaptureClock makes WritePacket reject zero or TimestampEstimated timestamps.
+func (w *Writer) WriteFileHeaderSigfigs(snaplen uint32, linktype layers.LinkType, sigfigs uint32) error {
 	var buf [24]byte
 	if w.tsScaler == nanosPerMicro {
 		binary.LittleEndian.PutUint32(buf[0:4], magicMicroseconds)
@@ -87,11 +97,13 @@ func (w *Writer) WriteFileHeader(snaplen uint32, linktype layers.LinkType) error
 	binary.LittleEndian.PutUint16(buf[4:6], versionMajor)
 	binary.LittleEndian.PutUint16(buf[6:8], versionMinor)
 	// bytes 8:12 stay 0 (timezone = UTC)
-	// bytes 12:16 stay 0 (sigfigs is always set to zero, according to
-	//   http://wiki.wireshark.org/Development/LibpcapFileFormat
+	binary.LittleEndian.PutUint32(buf[12:16], sigfigs)
 	binary.LittleEndian.PutUint32(buf[16:20], snaplen)
 	binary.LittleEndian.PutUint32(buf[20:24], uint32(linktype))
 	_, err := w.w.Write(buf[:])
+	if err == nil {
+		w.sigfigs = sigfigs
+	}
 	return err
 }
 
@@ -99,6 +111,9 @@ const nanosPerMicro = 1000
 const nanosPerNano = 1
 
 func (w *Writer) writePacketHeader(ci gopacket.CaptureInfo) error {
+	if w.sigfigs == SigfigsCaptureClock && (ci.Timestamp.IsZero() || ci.TimestampEstimated) {
+		return errors.New("capture-clock pcap requires non-estimated capture timestamp")
+	}
 	t := ci.Timestamp
 	if t.IsZero() {
 		t = time.Now()
