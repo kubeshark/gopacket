@@ -77,7 +77,7 @@ func NewWriter(w io.Writer) *Writer {
 	return &Writer{w: w, tsScaler: nanosPerMicro}
 }
 
-// SigfigsCaptureClock marks a pcap whose packet timestamps were all taken at capture.
+// SigfigsCaptureClock marks a pcap whose packet timestamps were all taken at capture; WritePacket rejects zero or TimestampEstimated packets when set.
 const SigfigsCaptureClock uint32 = 0x4B534331
 
 // WriteFileHeader writes a file header out to the writer.
@@ -86,7 +86,7 @@ func (w *Writer) WriteFileHeader(snaplen uint32, linktype layers.LinkType) error
 	return w.WriteFileHeaderSigfigs(snaplen, linktype, 0)
 }
 
-// WriteFileHeaderSigfigs writes a file header once per output with the given sigfigs field.
+// WriteFileHeaderSigfigs writes a file header once per output with the given sigfigs; SigfigsCaptureClock makes WritePacket reject zero or TimestampEstimated timestamps.
 func (w *Writer) WriteFileHeaderSigfigs(snaplen uint32, linktype layers.LinkType, sigfigs uint32) error {
 	var buf [24]byte
 	if w.tsScaler == nanosPerMicro {

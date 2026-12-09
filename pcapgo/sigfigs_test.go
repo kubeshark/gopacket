@@ -1,3 +1,9 @@
+// Copyright 2026 Kubeshark. All rights reserved.
+//
+// Use of this source code is governed by a BSD-style license
+// that can be found in the LICENSE file in the root of the source
+// tree.
+
 package pcapgo
 
 import (
@@ -92,7 +98,12 @@ func TestCaptureClockRejectsZeroOrEstimatedTimestamp(t *testing.T) {
 	if err := pw.WriteFileHeader(65536, layers.LinkTypeEthernet); err != nil {
 		t.Fatal(err)
 	}
-	if err := pw.WritePacket(gopacket.CaptureInfo{CaptureLength: len(payload), Length: len(payload)}, payload); err != nil {
-		t.Fatalf("plain writer rejected zero timestamp: %v", err)
+	for name, ci := range map[string]gopacket.CaptureInfo{
+		"zero":      {CaptureLength: len(payload), Length: len(payload)},
+		"estimated": {Timestamp: time.Unix(1700000000, 0), TimestampEstimated: true, CaptureLength: len(payload), Length: len(payload)},
+	} {
+		if err := pw.WritePacket(ci, payload); err != nil {
+			t.Fatalf("plain writer rejected %s timestamp: %v", name, err)
+		}
 	}
 }
