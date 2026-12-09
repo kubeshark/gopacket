@@ -187,8 +187,7 @@ func (r *Reader) Snaplen() uint32 {
 	return r.snaplen
 }
 
-// Sigfigs returns the sigfigs field of the file header. SigfigsCaptureClock marks a file whose
-// packet timestamps were all taken at capture.
+// Sigfigs returns the sigfigs field of the file header.
 func (r *Reader) Sigfigs() uint32 {
 	return r.sigfigs
 }
